@@ -13,7 +13,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))   # make horn_detector importable
 
 from horn_detector.events import (drop_short_spans, fraction_active, mask_to_spans,   # noqa: E402
-                                  max_score_in_span, merge_close_spans, refine_span)
+                                  max_score_in_span, merge_close_spans, overlaps_any,
+                                  refine_span, split_span_by_activity)
 
 # 10 frames, 0.1 s apart, centred at 0.0, 0.1, ... 0.9
 TIMES = np.arange(10) * 0.1
@@ -62,6 +63,27 @@ def test_refine_span_trims_to_active_frames():
 
 def test_refine_span_returns_none_without_active_frames():
     assert refine_span((0.0, 1.0), np.zeros(10, dtype=bool), TIMES, pad_s=0.05) is None
+
+
+def test_split_span_keeps_separate_honks_apart():
+    # two bursts (frames 1-2 and 7-8) inside one rough span: they must stay two events
+    active = np.array([0, 1, 1, 0, 0, 0, 0, 1, 1, 0], dtype=bool)
+    pieces = split_span_by_activity((0.0, 1.0), active, TIMES, pad_s=0.0, merge_gap_s=0.3)
+    assert len(pieces) == 2
+    assert np.allclose(pieces[0], (0.05, 0.25))
+    assert np.allclose(pieces[1], (0.65, 0.85))
+
+
+def test_split_span_joins_bursts_closer_than_merge_gap_and_handles_none():
+    active = np.array([0, 1, 1, 0, 1, 1, 0, 0, 0, 0], dtype=bool)   # 0.1 s gap
+    assert len(split_span_by_activity((0.0, 1.0), active, TIMES, 0.0, merge_gap_s=0.3)) == 1
+    assert split_span_by_activity((0.0, 1.0), np.zeros(10, dtype=bool), TIMES, 0.0, 0.3) == []
+
+
+def test_overlaps_any():
+    assert overlaps_any((1.0, 2.0), [(0.0, 1.5)])
+    assert not overlaps_any((1.0, 2.0), [(0.0, 1.0), (2.0, 3.0)])   # touching is not overlapping
+    assert not overlaps_any((1.0, 2.0), [])
 
 
 def test_fraction_active_and_max_score():

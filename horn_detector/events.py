@@ -80,7 +80,8 @@ def drop_short_spans(spans: List[Span], min_duration_s: float) -> List[Span]:
 def refine_span(span: Span, active: np.ndarray, frame_times: np.ndarray, pad_s: float) -> Span | None:
     """Trim a span to the stretch where `active` (True per frame) is actually True.
 
-    Used to sharpen the rough start/end given by the neural network using the tone detector.
+    Only the two ends are trimmed. To keep separate honks inside one span apart, use
+    split_span_by_activity instead.
     Returns None if no frame inside the span is active (nothing to trim to).
     """
     start, end = span
@@ -92,6 +93,25 @@ def refine_span(span: Span, active: np.ndarray, frame_times: np.ndarray, pad_s: 
     new_start = max(start, float(active_times[0]) - step / 2 - pad_s)
     new_end = min(end, float(active_times[-1]) + step / 2 + pad_s)
     return (new_start, new_end)
+
+
+def split_span_by_activity(span: Span, active: np.ndarray, frame_times: np.ndarray,
+                           pad_s: float, merge_gap_s: float) -> List[Span]:
+    """Replace one rough span by the separate stretches inside it where `active` is True.
+
+    Unlike refine_span (which only trims the two ends), this keeps two honks separated by silence
+    as two events: stretches closer than merge_gap_s are joined, farther ones stay apart.
+    Returns an empty list if nothing inside the span is active.
+    """
+    start, end = span
+    inside = (frame_times >= start) & (frame_times <= end)
+    runs = merge_close_spans(mask_to_spans(active & inside, frame_times), merge_gap_s)
+    return [(max(start, run_start - pad_s), min(end, run_end + pad_s)) for run_start, run_end in runs]
+
+
+def overlaps_any(span: Span, others: List[Span]) -> bool:
+    """True if the span overlaps in time with at least one of the other spans."""
+    return any(span[0] < other_end and other_start < span[1] for other_start, other_end in others)
 
 
 def fraction_active(span: Span, active: np.ndarray, frame_times: np.ndarray) -> float:

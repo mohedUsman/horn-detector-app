@@ -22,7 +22,6 @@ model:
   device: auto            # auto = NVIDIA GPU if present, otherwise CPU
   horn_labels:
     - "Vehicle horn, car horn, honking"
-    - "Car horn"
     - "Toot"
     - "Air horn, truck horn"
 
@@ -47,6 +46,7 @@ events:
   min_tonal_fraction: 0.10
   no_signal_penalty: 0.6
   signal_only_confidence_cap: 0.6   # tone check alone is never more confident than this
+  include_signal_only_events: true  # combined mode: also keep tone-only detections (flagged "signal")
 
 plot:
   enabled: true

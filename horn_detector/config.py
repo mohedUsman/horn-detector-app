@@ -48,7 +48,6 @@ class ModelConfig:
     # AudioSet class names that count as a horn. The score of a slice is the highest of these.
     horn_labels: List[str] = field(default_factory=lambda: [
         "Vehicle horn, car horn, honking",
-        "Car horn",
         "Toot",
         "Air horn, truck horn",
     ])
@@ -79,6 +78,9 @@ class EventsConfig:
     min_tonal_fraction: float = 0.10  # below this, an event has little tonal evidence ...
     no_signal_penalty: float = 0.6    # ... so its confidence is multiplied by this
     signal_only_confidence_cap: float = 0.6  # the tone check alone is never more sure than this
+    # In combined mode, also report tone-only detections the network did not confirm
+    # (flagged "signal", low confidence). Helps with short beeps in loud noise; may add false alarms.
+    include_signal_only_events: bool = True
 
 
 @dataclass

@@ -58,9 +58,21 @@ class HornClassifier:
             self.device = cfg.device
         log.info("Audio model: %s on %s (cache: %s)", cfg.name, self.device, cache_dir)
 
+        # Try the local cache first: it takes about a second. Going online (even just to check for
+        # updates) took ~3 minutes on the developer's network. Only if the model is not cached yet
+        # do we download it (about 330 MB, once).
+        def load(local_only: bool):
+            options = {"cache_dir": str(cache_dir), "local_files_only": local_only}
+            return (ASTFeatureExtractor.from_pretrained(cfg.name, **options),
+                    ASTForAudioClassification.from_pretrained(cfg.name, **options))
+
         try:
-            self.extractor = ASTFeatureExtractor.from_pretrained(cfg.name, cache_dir=str(cache_dir))
-            self.model = ASTForAudioClassification.from_pretrained(cfg.name, cache_dir=str(cache_dir))
+            try:
+                self.extractor, self.model = load(local_only=True)
+                log.info("Loaded audio model from local cache")
+            except OSError:   # not cached yet
+                log.info("Audio model not cached yet: downloading (about 330 MB, first run only)...")
+                self.extractor, self.model = load(local_only=False)
         except Exception as error:  # noqa: BLE001 - network, disk and format errors all land here
             raise ModelUnavailableError(f"Could not load model '{cfg.name}': {error}") from error
         self.model.to(self.device)
@@ -83,13 +95,19 @@ class HornClassifier:
         window = int(self.cfg.window_s * sample_rate)
         hop = int(self.cfg.hop_s * sample_rate)
 
-        # Window start positions. Make sure the end of the audio is covered by the last window.
-        last_start = max(len(samples) - window, 0)
+        # Pad half a window of silence on both sides, so that window centres run from the very
+        # first to the very last second of the real audio (no smearing of edge values).
+        pad = window // 2
+        samples = np.pad(samples, (pad, pad))
+
+        # Window start positions (in padded samples); the last window ends at the padded end.
+        last_start = len(samples) - window
         starts = list(range(0, last_start + 1, hop))
         if starts[-1] != last_start:
             starts.append(last_start)
 
-        centres = np.array([(s + min(window, len(samples) - s) / 2) / sample_rate for s in starts])
+        # A window starting at padded position s is centred at s - pad + window/2 = s (original time).
+        centres = np.array([s / sample_rate for s in starts])
         scores = np.zeros(len(starts))
 
         for batch_begin in range(0, len(starts), self.cfg.batch_size):

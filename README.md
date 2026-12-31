@@ -7,7 +7,7 @@ honked and judges whether the horn was necessary.
 
 | Stage | What | Status |
 |---|---|---|
-| 1 | Horn events from audio (start, end, confidence) + plot | built (neural-network path not yet verified) |
+| 1 | Horn events from audio (start, end, confidence) + plot | built; checked on a synthetic clip and one real car-horn recording, **not yet on real traffic audio** |
 | 2 | Vehicle tracking, moving/stopped, traffic signal colour | not started |
 | 3 | Which vehicle honked (ranked candidates) | not started |
 | 4 | Necessary / unnecessary verdict (configurable rules) | not started |
@@ -60,9 +60,14 @@ python -m pip install --no-cache-dir -r requirements.txt
 ```
 
 If step 3 fails with "running scripts is disabled", you do not have to change any system setting.
-Skip activation and call the venv's Python directly instead, e.g.
-`.\.venv\Scripts\python.exe main.py --video samples\synthetic_horn_test.mp4`.
-(Or allow scripts for this one window only: `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`.)
+Either skip activation and call the venv's Python directly, e.g.
+`.\.venv\Scripts\python.exe main.py --video samples\synthetic_horn_test.mp4`,
+or allow scripts for this one window only, then activate:
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
+.\.venv\Scripts\Activate.ps1
+```
 
 ### Optional: NVIDIA GPU
 The code uses a CUDA GPU automatically when PyTorch can see one, otherwise the CPU. The default
@@ -87,22 +92,44 @@ python main.py --video "C:\path\to\your_clip.mp4"
 
 Outputs go to `output\` (or `--out <folder>`):
 
-* `<clip>_horns.csv` and `<clip>_horns.json` - one row per horn event (start, end, duration, confidence)
+* `<clip>_horns.csv` and `<clip>_horns.json` - one row per horn event (start, end, duration, confidence, detector)
 * `<clip>_horns.png` - **visual check**: waveform, spectrogram, score curves; detected events shaded red
 * `<clip>_audio.wav` - the extracted audio (play it to compare with the plot)
 
-Useful options: `--mode model|signal|combined`, `--config my_config.yaml`, `--no-plot`.
+Useful options: `--mode model|signal|combined`, `--config my_config.yaml`, `--out <folder>`, `--no-plot`.
+
+### Speed (CPU only)
+Measured on a CPU-only Windows laptop for a 12 s clip: about 20 s start-up (importing PyTorch), about
+1 s to load the cached model, and about 2 s per model window. With `hop_s: 0.5` that is roughly
+4 s of processing per second of video, so the whole 12 s clip took about 85 s. Set `model.hop_s: 1.0`
+in `config.yaml` to roughly halve this, at the cost of coarser network timing (the tone check still
+sharpens start/end times). A GPU makes this much faster.
+
+The first run downloads the model; later runs load it from `models\` without touching the network.
 
 ### How Stage 1 detects horns
 * **model**: a pretrained audio classifier (AST, trained on Google AudioSet, which has a "Vehicle horn" class)
   is run on sliding 2-second windows.
 * **signal**: a simple check for steady narrow-band tones (what a horn looks like on a spectrogram).
-* **combined** (default): the network proposes events; the tone check sharpens their start/end and
-  lowers the confidence of events with no clear tone. If the network cannot be loaded, the program
-  logs a warning and falls back to **signal**.
+* **combined** (default):
+  * the network proposes events;
+  * inside each, the tone check keeps only the stretches where a tone is really present, so two honks with
+    a pause between them stay **two events** (needed later for the "repeated honking" rule);
+  * tone-only detections that the network did not confirm (for example a very short beep in loud noise)
+    are kept as lower-confidence events with detector `signal`
+    (switch off with `events.include_signal_only_events: false`);
+  * if the network cannot be loaded, the program logs a warning and falls back to **signal**.
 
-All thresholds are in `config.yaml`. The starting values are untuned guesses.
-Known weakness: sirens, whistles and loud speech are also tonal; very dense honking can merge into one long event.
+Reading the `detector` column: `model+signal` = network and tone agree (most trustworthy);
+`model` = network only; `signal` = tone only (confidence is capped at 0.6).
+
+### What has been checked so far, and what has not
+* A real car horn (CC0 recording): both beeps found as separate events with correct timing, confidence 0.76-0.84.
+* The same horn mixed into noise: the short beeps were found only by the tone check (flagged `signal`);
+  the network barely reacts to a 0.3 s beep inside 2 s of loud noise.
+* Artificial beeps (synthetic clip): the network does not recognise them as horns; the tone check does.
+* **Not yet checked:** real, dense Indian traffic audio. All thresholds in `config.yaml` are untuned guesses.
+  Known weaknesses: sirens, whistles and loud speech are also tonal; very dense honking can merge into one long event.
 
 ## 5. Tests
 

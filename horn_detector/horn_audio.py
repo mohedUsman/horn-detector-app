@@ -13,8 +13,9 @@ from typing import List, Optional
 import numpy as np
 
 from .config import Config
-from .events import (HornEvent, drop_short_spans, fraction_active, mask_to_spans,
-                     max_score_in_span, merge_close_spans, refine_span)
+from .events import (HornEvent, Span, drop_short_spans, fraction_active, mask_to_spans,
+                     max_score_in_span, merge_close_spans, overlaps_any,
+                     split_span_by_activity)
 from .model_horn import HornClassifier, ModelUnavailableError
 from .signal_horn import tonal_horn_score
 
@@ -70,10 +71,13 @@ def detect_horns(samples: np.ndarray, sample_rate: int, cfg: Config, models_dir:
         assert model_scores is not None   # guaranteed by the code above
         spans = mask_to_spans(model_scores >= ev.threshold, frame_times)
         if mode == "combined" and ev.refine_with_signal:
-            refined = []
+            # The network's windows are wide, so its spans are rough. Inside each one, keep only
+            # the stretches where a tone is really present (separate honks stay separate).
+            refined: List[Span] = []
             for span in spans:
-                trimmed = refine_span(span, tonal_active, frame_times, ev.refine_pad_s)
-                refined.append(trimmed if trimmed is not None else span)   # keep rough span if no tone
+                pieces = split_span_by_activity(span, tonal_active, frame_times,
+                                                ev.refine_pad_s, ev.merge_gap_s)
+                refined.extend(pieces if pieces else [span])   # no tone found: keep the rough span
             spans = refined
         spans = drop_short_spans(merge_close_spans(spans, ev.merge_gap_s), ev.min_duration_s)
 
@@ -87,6 +91,25 @@ def detect_horns(samples: np.ndarray, sample_rate: int, cfg: Config, models_dir:
                 else:
                     confidence *= ev.no_signal_penalty   # network says horn, but no clear tone
             events.append(HornEvent(span[0], span[1], confidence, source))
+
+        # The network is weak on very short beeps inside loud noise, but the tone check may still
+        # see them. Keep those as low-confidence "signal" events (they never outrank network ones).
+        if mode == "combined" and ev.include_signal_only_events:
+            tonal_spans = drop_short_spans(
+                merge_close_spans(mask_to_spans(tonal_active, frame_times), ev.merge_gap_s),
+                ev.min_duration_s)
+            taken = [(e.start_s, e.end_s) for e in events]
+            extra = 0
+            for span in tonal_spans:
+                if not overlaps_any(span, taken):
+                    inside = (frame_times >= span[0]) & (frame_times <= span[1])
+                    confidence = min(float(tonal_scores[inside].mean()), ev.signal_only_confidence_cap)
+                    events.append(HornEvent(span[0], span[1], confidence, "signal"))
+                    extra += 1
+            if extra:
+                events.sort(key=lambda e: e.start_s)
+                notes.append(f"{extra} event(s) come from the tone check only (network did not "
+                             "confirm them): treat as lower confidence.")
 
     log.info("Detected %d horn event(s) using mode '%s'", len(events), mode)
     return DetectionResult(events, frame_times, tonal_scores, model_scores, mode, notes)
