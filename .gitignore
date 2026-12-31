@@ -1,0 +1,26 @@
+# Virtual environment (hundreds of MB; recreate with the README steps)
+.venv/
+venv/
+
+# Downloaded model files (re-downloaded on first run)
+models/
+
+# Generated results
+output/
+
+# Python / tool caches
+__pycache__/
+*.pyc
+.pytest_cache/
+.pip_cache/
+
+# Generated sample media (recreate with samples/make_synthetic_sample.py)
+samples/*.mp4
+samples/*.wav
+samples/*_truth.txt
+
+# OS / editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
