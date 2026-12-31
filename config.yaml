@@ -52,3 +52,45 @@ plot:
   enabled: true
   max_freq_hz: 4000
   dpi: 110
+
+# ---------------------------------------------------------------- Stage 2: picture analysis
+vehicles:
+  weights: yolo11n.pt     # nano model, about 5 MB, cached in models/yolo
+  imgsz: 640              # bigger finds small/far vehicles but is slower
+  confidence: 0.25
+  iou: 0.5
+  tracker: bytetrack.yaml
+  device: auto
+  class_map:              # COCO class id -> name. COCO has NO auto-rickshaw class (see README)
+    2: car
+    3: motorcycle
+    5: bus
+    7: truck
+
+motion:                   # speed is measured in vehicle-diagonals per second; assumes a fixed camera
+  window_s: 1.0
+  min_history_s: 0.5
+  moving_speed: 0.10      # at or above: moving
+  stopped_speed: 0.05     # at or below: stopped (in between: keep previous status)
+
+signal_light:
+  roi: null               # [x, y, width, height] of the traffic signal in pixels, or use --select-signal
+  sat_min: 90
+  val_min: 140
+  red_hue_max: 10         # OpenCV hue is 0-179
+  red_hue_min: 165
+  yellow_hue_min: 15
+  yellow_hue_max: 35
+  green_hue_min: 40
+  green_hue_max: 100
+  min_fraction: 0.01      # share of the region a colour must cover
+  smooth_frames: 5        # majority vote over this many frames
+  hold_s: 1.5             # keep the last known colour through gaps shorter than this (LED flicker)
+
+annotate:
+  box_thickness: 2
+  font_scale: 0.6
+  reencode_h264: true     # re-encode the output so every player can open it
+
+vision:
+  max_seconds: null       # only process the first N seconds (null = whole video)

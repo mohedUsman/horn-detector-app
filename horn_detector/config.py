@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path  # Path is Python's java.nio.file.Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 import yaml  # PyYAML: parses the YAML config file
 
@@ -91,6 +91,64 @@ class PlotConfig:
 
 
 @dataclass
+class VehiclesConfig:
+    """Stage 2: YOLO vehicle detection + ByteTrack tracking."""
+    weights: str = "yolo11n.pt"   # "n" = nano: smallest and fastest (about 5 MB), fine for a CPU
+    imgsz: int = 640              # YOLO input size; bigger finds small/far vehicles but is slower
+    confidence: float = 0.25      # detections below this are ignored
+    iou: float = 0.5              # overlap above which two boxes count as the same vehicle (NMS)
+    tracker: str = "bytetrack.yaml"   # ByteTrack ships with ultralytics
+    device: str = "auto"          # "auto" = NVIDIA GPU if available, otherwise CPU
+    # Which COCO class ids we keep, and the name we give them. COCO has no auto-rickshaw class,
+    # so "auto" cannot be detected with this model (see README); with a custom-trained model,
+    # change the ids/names here.
+    class_map: Dict[int, str] = field(default_factory=lambda: {
+        2: "car", 3: "motorcycle", 5: "bus", 7: "truck",
+    })
+
+
+@dataclass
+class MotionConfig:
+    """Stage 2: decide whether a tracked vehicle is moving or stopped (fixed camera assumed)."""
+    window_s: float = 1.0         # look at the last this-many seconds of the vehicle's path
+    min_history_s: float = 0.5    # need at least this much history before deciding
+    # Speed is measured in "vehicle diagonals per second", so it works for near and far vehicles.
+    moving_speed: float = 0.10    # at or above this: moving
+    stopped_speed: float = 0.05   # at or below this: stopped. In between: keep the previous status
+
+
+@dataclass
+class SignalLightConfig:
+    """Stage 2: traffic signal colour from a marked region of the frame."""
+    roi: Optional[List[int]] = None   # [x, y, width, height] in pixels of the video frame; null = no signal
+    sat_min: int = 90             # ignore washed-out pixels (HSV saturation 0-255)
+    val_min: int = 140            # ignore dark pixels (HSV brightness 0-255)
+    red_hue_max: int = 10         # OpenCV hue runs 0-179; red wraps around, so two ranges
+    red_hue_min: int = 165
+    yellow_hue_min: int = 15
+    yellow_hue_max: int = 35
+    green_hue_min: int = 40
+    green_hue_max: int = 100
+    min_fraction: float = 0.01    # a colour must cover at least this share of the region
+    smooth_frames: int = 5        # majority vote over this many frames to stop flicker
+    hold_s: float = 1.5           # keep the last known colour through gaps shorter than this (LED flicker)
+
+
+@dataclass
+class AnnotateConfig:
+    """Stage 2: how the output video is drawn."""
+    box_thickness: int = 2
+    font_scale: float = 0.6
+    reencode_h264: bool = True    # re-encode with ffmpeg so the mp4 plays everywhere
+
+
+@dataclass
+class VisionConfig:
+    """Stage 2: general video-processing settings."""
+    max_seconds: Optional[float] = None   # only process the first N seconds (handy for quick tests)
+
+
+@dataclass
 class Config:
     paths: PathsConfig = field(default_factory=PathsConfig)
     audio: AudioConfig = field(default_factory=AudioConfig)
@@ -98,10 +156,15 @@ class Config:
     signal: SignalConfig = field(default_factory=SignalConfig)
     events: EventsConfig = field(default_factory=EventsConfig)
     plot: PlotConfig = field(default_factory=PlotConfig)
+    vehicles: VehiclesConfig = field(default_factory=VehiclesConfig)
+    motion: MotionConfig = field(default_factory=MotionConfig)
+    signal_light: SignalLightConfig = field(default_factory=SignalLightConfig)
+    annotate: AnnotateConfig = field(default_factory=AnnotateConfig)
+    vision: VisionConfig = field(default_factory=VisionConfig)
 
 
 # Maps a section name in config.yaml to the dataclass that holds it.
-# Later stages will add "vehicles", "signal_light", "attribution", "rules", ... here.
+# Later stages will add "attribution", "rules", ... here.
 _SECTIONS = {
     "paths": PathsConfig,
     "audio": AudioConfig,
@@ -109,6 +172,11 @@ _SECTIONS = {
     "signal": SignalConfig,
     "events": EventsConfig,
     "plot": PlotConfig,
+    "vehicles": VehiclesConfig,
+    "motion": MotionConfig,
+    "signal_light": SignalLightConfig,
+    "annotate": AnnotateConfig,
+    "vision": VisionConfig,
 }
 
 
@@ -139,6 +207,11 @@ def load_config(path: Optional[str] = None) -> Config:
 
     if config.audio.mode not in ("model", "signal", "combined"):
         raise ConfigError("audio.mode must be 'model', 'signal' or 'combined'")
+    roi = config.signal_light.roi
+    if roi is not None and (len(roi) != 4 or roi[2] <= 0 or roi[3] <= 0):
+        raise ConfigError("signal_light.roi must be [x, y, width, height] with positive width and height")
+    if config.motion.stopped_speed > config.motion.moving_speed:
+        raise ConfigError("motion.stopped_speed must not be larger than motion.moving_speed")
     return config
 
 

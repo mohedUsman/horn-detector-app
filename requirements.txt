@@ -10,3 +10,8 @@ imageio-ffmpeg     # bundles an ffmpeg.exe inside the venv, so no system ffmpeg 
 torch
 transformers       # used to load the pretrained AST audio classifier
 pytest
+
+# --- Stage 2 (vehicle tracking and traffic signal) ---
+opencv-python      # video reading/writing and drawing (includes the mouse-click window)
+ultralytics        # YOLO vehicle detector, with the ByteTrack tracker built in
+lapx               # matching library ByteTrack needs (installed here so nothing installs itself at run time)
