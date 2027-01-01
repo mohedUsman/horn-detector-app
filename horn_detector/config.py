@@ -149,6 +149,33 @@ class VisionConfig:
 
 
 @dataclass
+class AttributionConfig:
+    """Stage 3: guess which vehicle honked. Everything here is a heuristic weight, not a measurement."""
+    window_pad_s: float = 0.2        # look this far before/after the horn (audio and video are not perfectly in sync)
+    min_visible_frames: int = 3      # a vehicle must be seen in at least this many frames of the window
+    # How much each clue counts in a vehicle's score (they are normalised, only the ratios matter).
+    weight_proximity: float = 0.35   # closer to the camera = louder on the microphone
+    weight_blocked: float = 0.30     # stuck right behind another vehicle
+    weight_stopped: float = 0.25     # stationary or slow
+    weight_presence: float = 0.10    # visible for the whole horn, not just a flicker
+    proximity_size_ref: float = 0.35  # box size (sqrt of area / sqrt of frame area) that counts as "very close"
+    # "Vehicle ahead" test (assumes the camera looks along the road, so the car in front is higher in the picture)
+    lane_overlap: float = 0.5        # the other vehicle must overlap at least this share of our width sideways
+    max_gap_ratio: float = 1.2       # and be this close: (difference of the box bottoms) / (our box height)
+    blocked_lead_stopped: float = 1.0   # clue value when the vehicle ahead is stopped
+    blocked_lead_unknown: float = 0.5   # ... status unknown
+    blocked_lead_moving: float = 0.25   # ... moving (tailgating)
+    stopped_score: float = 1.0       # clue value for a stopped vehicle
+    unknown_score: float = 0.5       # ... status unknown
+    slow_speed: float = 0.30         # a "moving" vehicle slower than this (diagonals/s) counts as slow
+    slow_score: float = 0.5
+    ego_bottom_margin: float = 0.06  # boxes reaching this close to the frame bottom are the camera's OWN vehicle (0 = off)
+    offscreen_prior: float = 0.25    # weight of "not on screen / the camera's own vehicle" against the visible ones
+    max_confidence: float = 0.70     # one microphone cannot give direction: confidences never add up to more than this
+    top_n: int = 5                   # candidates listed per horn
+
+
+@dataclass
 class Config:
     paths: PathsConfig = field(default_factory=PathsConfig)
     audio: AudioConfig = field(default_factory=AudioConfig)
@@ -161,10 +188,11 @@ class Config:
     signal_light: SignalLightConfig = field(default_factory=SignalLightConfig)
     annotate: AnnotateConfig = field(default_factory=AnnotateConfig)
     vision: VisionConfig = field(default_factory=VisionConfig)
+    attribution: AttributionConfig = field(default_factory=AttributionConfig)
 
 
 # Maps a section name in config.yaml to the dataclass that holds it.
-# Later stages will add "attribution", "rules", ... here.
+# Later stages will add "rules", ... here.
 _SECTIONS = {
     "paths": PathsConfig,
     "audio": AudioConfig,
@@ -177,6 +205,7 @@ _SECTIONS = {
     "signal_light": SignalLightConfig,
     "annotate": AnnotateConfig,
     "vision": VisionConfig,
+    "attribution": AttributionConfig,
 }
 
 
@@ -212,6 +241,16 @@ def load_config(path: Optional[str] = None) -> Config:
         raise ConfigError("signal_light.roi must be [x, y, width, height] with positive width and height")
     if config.motion.stopped_speed > config.motion.moving_speed:
         raise ConfigError("motion.stopped_speed must not be larger than motion.moving_speed")
+    a = config.attribution
+    weights = [a.weight_proximity, a.weight_blocked, a.weight_stopped, a.weight_presence]
+    if min(weights) < 0 or sum(weights) <= 0:
+        raise ConfigError("attribution.weight_* must not be negative and must not all be zero")
+    if not 0 < a.max_confidence <= 1:
+        raise ConfigError("attribution.max_confidence must be between 0 (exclusive) and 1")
+    if not 0 <= a.ego_bottom_margin < 1:
+        raise ConfigError("attribution.ego_bottom_margin must be from 0 up to (not including) 1")
+    if a.offscreen_prior < 0:
+        raise ConfigError("attribution.offscreen_prior must not be negative")
     return config
 
 

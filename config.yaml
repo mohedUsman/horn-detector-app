@@ -94,3 +94,28 @@ annotate:
 
 vision:
   max_seconds: null       # only process the first N seconds (null = whole video)
+
+# ---------------------------------------------------------------- Stage 3: which vehicle honked
+# Heuristic guesses from the PICTURE only. One microphone cannot tell direction (see README).
+attribution:
+  window_pad_s: 0.2       # also look this far before/after the horn
+  min_visible_frames: 3   # ignore vehicles seen in fewer frames than this
+  weight_proximity: 0.35  # clue weights (only their ratios matter)
+  weight_blocked: 0.30
+  weight_stopped: 0.25
+  weight_presence: 0.10
+  proximity_size_ref: 0.35
+  lane_overlap: 0.5       # "vehicle ahead" must overlap this share of our width
+  max_gap_ratio: 1.2      # ... and be within this gap (box-bottom difference / our box height)
+  blocked_lead_stopped: 1.0
+  blocked_lead_unknown: 0.5
+  blocked_lead_moving: 0.25
+  stopped_score: 1.0
+  unknown_score: 0.5
+  slow_speed: 0.30        # diagonals per second
+  slow_score: 0.5
+  ego_bottom_margin: 0.06 # a box whose bottom edge is within this fraction of the frame bottom is treated as
+                          # the camera's own vehicle (front wheel/mirror of the bike) and ignored; 0 = off
+  offscreen_prior: 0.25   # weight of "honker not on screen / the camera's own vehicle"
+  max_confidence: 0.70    # confidences never add up to more than this (single microphone)
+  top_n: 5
