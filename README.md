@@ -3,13 +3,13 @@
 Analyses recorded traffic clips, detects vehicle horns, (in later stages) works out which vehicle
 honked and judges whether the horn was necessary.
 
-**Current status: Stage 2 of 5.**
+**Current status: Stage 3 of 5.**
 
 | Stage | What | Status |
 |---|---|---|
 | 1 | Horn events from audio (start, end, confidence) + plot | built; checked on a synthetic clip and one real car-horn recording, **not yet on real traffic audio** |
 | 2 | Vehicle tracking, moving/stopped, traffic signal colour, annotated video | built; checked on a public junction clip (Sofia) and a synthetic signal cycle, **not yet on Indian traffic** |
-| 3 | Which vehicle honked (ranked candidates) | not started |
+| 3 | Which vehicle honked (ranked candidates + an explicit "not visible" entry) | built; unit-tested and run end to end on one handheld motorbike clip, **rankings not verified against known honkers** |
 | 4 | Necessary / unnecessary verdict (configurable rules) | not started |
 | 5 | Annotated video with horn banner + final CSV/JSON report | not started |
 
@@ -77,8 +77,8 @@ and run its `pip install ... --index-url ...` command **with the venv activated*
 
 ## 4. Run
 
-`--stages` chooses what to run: `audio` (Stage 1, horns), `vision` (Stage 2, vehicles + signal) or both.
-The default is `audio`.
+`--stages` chooses what to run: `audio` (Stage 1, horns), `vision` (Stage 2, vehicles + signal),
+`attribution` (Stage 3, which vehicle probably honked) or a combination. The default is `audio`.
 
 ```powershell
 # Stage 1: horns from the audio track
@@ -89,6 +89,10 @@ python main.py --video "C:\path\to\your_clip.mp4" --stages vision --select-signa
 
 # both
 python main.py --video "C:\path\to\your_clip.mp4" --stages audio vision --select-signal
+
+# Stage 3: who honked? Reuses the saved Stage 1 + 2 results in output\ (takes seconds, so you can re-run it
+# after changing the attribution section of config.yaml)
+python main.py --video "C:\path\to\your_clip.mp4" --stages attribution
 ```
 
 A small synthetic clip for a quick Stage 1 smoke test: `python samples\make_synthetic_sample.py`, then
@@ -116,6 +120,18 @@ Without a signal region everything else still works and the report says the sign
 
 **Marking the signal.** The region should be a tight box around the lamps. The classifier looks for bright,
 saturated red / yellow / green pixels inside it; the rest of the scene is ignored.
+
+### Stage 3 outputs (who honked?)
+* Printed: for every horn, a ranked list of candidate vehicles with a confidence, plus an explicit
+  "off-screen / camera vehicle" entry.
+* `<clip>_attribution.json` - per horn: ranked candidates with the clue values behind each score, notes
+* `<clip>_attribution.csv` - one row per horn x candidate (event_id, rank, track_id, vehicle_type, confidence, score, ...)
+* `<clip>_horn<N>_candidates.jpg` - **visual check**: the video frame at the horn with the ranked boxes drawn on it
+  (first 3 horns; `--previews N` changes that, `--previews 0` switches it off)
+
+Options: `--horns-json`, `--tracks-csv` (use other saved results), `--previews N`.
+If Stage 3 runs in the same command as Stage 1/2 it uses their results directly; otherwise it loads
+`<clip>_horns.json`, `<clip>_tracks.csv` and `<clip>_scene.json` from the output folder.
 
 ### Speed (CPU only)
 * Stage 1: about 20 s start-up plus about 2 s per 2 s model window; a 12 s clip took about 85 s.
@@ -152,6 +168,22 @@ Reading the `detector` column: `model+signal` = network and tone agree (most tru
 * **Signal colour**: HSV colour classification of the marked region, a majority vote over a few frames, and the
   last known colour is held through short dark gaps (LED lamps flicker on camera; `signal_light.hold_s`).
 
+### How Stage 3 works (and why it is only a guess)
+**A single microphone cannot tell you where a sound came from** - it records what was heard, not the direction
+or the distance. So Stage 3 does not "listen"; it looks at the picture around each horn and scores every vehicle
+that was visible with simple clues (weights and thresholds: `attribution.*` in `config.yaml`):
+* **close to the camera** (low in the picture, large box): nearer vehicles are louder on the microphone;
+* **blocked**: another vehicle is directly ahead in the same lane, close, and stopped (strongest), unknown, or moving;
+* **stopped or slow**: stationary vehicles honk at the one in front more than free-flowing ones;
+* **present** for the whole horn, not just a flicker.
+
+Scores become confidences by sharing them out between the candidates **and** an explicit "off-screen / camera
+vehicle" entry, then capping the total at `max_confidence` (0.70). So confidences are deliberately low and never
+claim certainty. A box cut off by the bottom edge of the picture (`ego_bottom_margin`) is treated as the camera's
+own vehicle - for example the front wheel of the motorbike the phone is mounted on - and is not a candidate.
+A **microphone array** (several microphones a known distance apart) could estimate the direction of the sound
+and make this much more reliable; it is a possible later hardware upgrade.
+
 ### What has been checked, and what has not
 Stage 1
 * A real car horn (CC0 recording): both beeps found as separate events with correct timing, confidence 0.76-0.84.
@@ -167,6 +199,13 @@ Stage 2
   about 0.1 s.
 * Unit tests for the moving/stopped logic and the colour classifier.
 
+Stage 3
+* Unit tests for the lead-vehicle geometry, each clue, the confidence cap, empty results, the camera-vehicle rule,
+  the reports and reading the saved Stage 1/2 files back.
+* Run on a handheld motorbike clip: the preview pictures showed the camera bike's own front wheel being ranked
+  first as a "car"; that is why the `ego_bottom_margin` rule exists. After it, the pipeline runs end to end, but the
+  rankings there are **not verified against real honkers** - the clip's horn events were not confirmed by ear yet.
+
 **Not checked yet**
 * Real, dense **Indian** traffic (audio or video). All thresholds are untuned first guesses.
 * The mouse selection window (`--select-signal`) has not been exercised in an automated test; `--signal-roi` has.
@@ -175,7 +214,10 @@ Stage 2
 ### Known limitations
 * **No auto-rickshaws.** The YOLO model is trained on COCO, which has no auto-rickshaw class; autos will appear as
   `car` or `motorcycle`. The code is ready for a custom model: change `vehicles.weights` and `vehicles.class_map`.
-* **Fixed camera assumed.** On a moving or shaky camera, parked vehicles will look like they are moving.
+* **Fixed camera assumed.** On a moving or shaky camera, parked vehicles will look like they are moving
+  (this also feeds the Stage 3 "stopped" clue; on a moving camera it is unreliable).
+* **Stage 3 is a ranked guess**, not an identification (see above). The "blocked" clue assumes the camera looks
+  along the direction of traffic and needs a visible vehicle directly ahead.
 * Small or distant vehicles are often missed at `imgsz: 640`; in dense traffic labels overlap on the video.
 * Tiny signals can be overexposed (white centre) or confused between red and amber; tune `signal_light.*`.
 * Stage 1: sirens, whistles and loud speech are also tonal and can look like horns in the tone check; very dense
@@ -209,6 +251,9 @@ horn_detector/        the code, one module per concern
   annotate.py         drawing on frames                   (Stage 2)
   video_analysis.py   Stage 2 orchestration
   vision_report.py    tracks CSV / scene JSON writer      (Stage 2)
+  attribution.py      ranks vehicles that may have honked (Stage 3)
+  attribution_report.py  attribution CSV / JSON + loading saved Stage 1/2 results (Stage 3)
+  attribution_preview.py candidate pictures               (Stage 3)
 samples/              test clips (+ generator for a synthetic one)
 tests/                unit tests
 models/               downloaded model cache (created on first run)
