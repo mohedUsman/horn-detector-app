@@ -1,0 +1,12 @@
+# Stage 1 dependencies. All of these install ONLY into the project's .venv folder.
+# (On Windows the default PyPI "torch" wheel is the CPU build, which is what we want.
+#  See README for the optional NVIDIA CUDA build.)
+numpy
+scipy
+soundfile
+matplotlib
+pyyaml
+imageio-ffmpeg     # bundles an ffmpeg.exe inside the venv, so no system ffmpeg is needed
+torch
+transformers       # used to load the pretrained AST audio classifier
+pytest

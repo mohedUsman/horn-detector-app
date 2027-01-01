@@ -1,0 +1,54 @@
+# Thresholds and settings for the horn detector.
+# Every value here is optional: anything you leave out uses the default in horn_detector/config.py.
+# All starting values are first guesses. Tune them on your own clips.
+
+paths:
+  models_dir: models      # model downloads are cached here, inside the project
+  output_dir: output
+
+audio:
+  sample_rate: 16000
+  ffmpeg_path: null       # null = use a system ffmpeg if found, otherwise the one bundled in the venv
+  # model    = pretrained neural network only
+  # signal   = simple tone detector only (no download, fast, but easily fooled by noise)
+  # combined = network finds candidates, tone detector sharpens start/end times and adjusts confidence
+  mode: combined
+
+model:
+  name: MIT/ast-finetuned-audioset-10-10-0.4593
+  window_s: 2.0           # audio slice length given to the network
+  hop_s: 0.5              # step between slices. Smaller = finer timing but slower
+  batch_size: 4
+  device: auto            # auto = NVIDIA GPU if present, otherwise CPU
+  horn_labels:
+    - "Vehicle horn, car horn, honking"
+    - "Toot"
+    - "Air horn, truck horn"
+
+signal:
+  fft_size: 2048
+  hop_size: 512
+  band_low_hz: 250
+  band_high_hz: 3500
+  background_bins: 41
+  peak_db: 12             # how far a tone must stand above its surroundings
+  dynamic_range_db: 45
+  min_tone_s: 0.12
+  target_tracks: 2
+  active_threshold: 0.75  # with target_tracks 2: 0.5 = one tone line is enough, 0.75+ = needs two lines
+
+events:
+  threshold: 0.30         # horn score needed to count a moment as "horn"
+  min_duration_s: 0.15
+  merge_gap_s: 0.30       # honks closer together than this become one event
+  refine_with_signal: true
+  refine_pad_s: 0.05
+  min_tonal_fraction: 0.10
+  no_signal_penalty: 0.6
+  signal_only_confidence_cap: 0.6   # tone check alone is never more confident than this
+  include_signal_only_events: true  # combined mode: also keep tone-only detections (flagged "signal")
+
+plot:
+  enabled: true
+  max_freq_hz: 4000
+  dpi: 110
